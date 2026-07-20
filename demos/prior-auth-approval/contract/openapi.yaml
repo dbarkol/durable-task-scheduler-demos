@@ -1,0 +1,164 @@
+openapi: 3.0.3
+info:
+  title: Prior Authorization Demo API
+  version: 1.0.0
+  description: >
+    Backend-agnostic REST contract for the DTS prior-authorization human-in-the-loop demo.
+    Implemented in .NET today (DurableTaskClient); a Python vertical may implement the same contract later.
+    The React frontend targets this contract via VITE_API_BASE_URL. `requestId` is used as the DTS instanceId.
+servers:
+  - url: http://localhost:5080
+    description: Local API (emulator-backed)
+paths:
+  /api/health:
+    get:
+      summary: Liveness probe
+      responses:
+        "200": { description: OK }
+  /api/requests:
+    post:
+      summary: Submit a prior-authorization request (starts an orchestration)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PriorAuthRequestInput" }
+      responses:
+        "202":
+          description: Accepted; orchestration scheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requestId: { type: string }
+                  instanceId: { type: string }
+    get:
+      summary: List requests (reviewer inbox when status=pending)
+      parameters:
+        - in: query
+          name: status
+          schema: { type: string, enum: [pending, all], default: all }
+      responses:
+        "200":
+          description: List of request summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RequestSummary" }
+  /api/requests/{id}:
+    get:
+      summary: Get request detail and decision trail
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Request detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RequestDetail" }
+        "404": { description: Not found }
+  /api/requests/{id}/decision:
+    post:
+      summary: Reviewer approves or denies (raises an external event)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionInput" }
+      responses:
+        "202": { description: Event raised }
+        "404": { description: Not found }
+components:
+  schemas:
+    Patient:
+      type: object
+      properties:
+        patientId: { type: string }
+        displayName: { type: string }
+        memberId: { type: string }
+        dateOfBirth: { type: string, format: date }
+    CodedItem:
+      type: object
+      properties:
+        code: { type: string }
+        description: { type: string }
+    Provider:
+      type: object
+      properties:
+        name: { type: string }
+        npi: { type: string }
+        facility: { type: string }
+    PriorAuthRequestInput:
+      type: object
+      required: [patient, procedure, diagnosis, requestingProvider, urgency]
+      properties:
+        patient: { $ref: "#/components/schemas/Patient" }
+        procedure: { $ref: "#/components/schemas/CodedItem" }
+        diagnosis: { $ref: "#/components/schemas/CodedItem" }
+        requestingProvider: { $ref: "#/components/schemas/Provider" }
+        clinicalNotes: { type: string }
+        urgency: { type: string, enum: [Routine, Urgent] }
+        reviewerTimeoutSeconds: { type: integer, description: "seconds to await reviewer before escalating (default 600)" }
+        seniorTimeoutSeconds: { type: integer, description: "seconds to await senior before AutoDenied (default 600)" }
+    EligibilityResult:
+      type: object
+      properties:
+        isEligible: { type: boolean }
+        planName: { type: string }
+        coverageNotes: { type: string }
+    MedicalPolicyResult:
+      type: object
+      properties:
+        meetsPolicy: { type: boolean }
+        policyReference: { type: string }
+        recommendation: { type: string }
+        rationale: { type: string }
+    DecisionInput:
+      type: object
+      required: [decision, reviewerName]
+      properties:
+        decision: { type: string, enum: [Approved, Denied] }
+        reviewerName: { type: string }
+        rationale: { type: string }
+        tier: { type: string, enum: [reviewer, senior], default: reviewer }
+    TrailEntry:
+      type: object
+      properties:
+        step: { type: string }
+        detail: { type: string }
+        atUtc: { type: string, format: date-time }
+    RequestSummary:
+      type: object
+      properties:
+        requestId: { type: string }
+        instanceId: { type: string }
+        patientDisplay: { type: string }
+        procedure: { type: string }
+        urgency: { type: string, enum: [Routine, Urgent] }
+        runtimeStatus: { type: string }
+        stage: { type: string, description: "custom status: RunningChecks|AwaitingReviewer|AwaitingSeniorReviewer|Completed" }
+        finalDecision: { type: string, enum: [Approved, Denied, AutoDenied], nullable: true, description: "set once the instance completes" }
+        submittedAtUtc: { type: string, format: date-time }
+    RequestDetail:
+      allOf:
+        - $ref: "#/components/schemas/RequestSummary"
+        - type: object
+          properties:
+            input: { $ref: "#/components/schemas/PriorAuthRequestInput" }
+            eligibility: { $ref: "#/components/schemas/EligibilityResult" }
+            policy: { $ref: "#/components/schemas/MedicalPolicyResult" }
+            finalDecision: { type: string, enum: [Approved, Denied, AutoDenied] }
+            decidedBy: { type: string }
+            trail:
+              type: array
+              items: { $ref: "#/components/schemas/TrailEntry" }

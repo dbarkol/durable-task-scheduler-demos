@@ -1,0 +1,57 @@
+# One-command local stack: DTS emulator + worker + API + frontend.
+#
+#   docker compose up --build
+#
+# Then open:
+#   Frontend  http://localhost:5173
+#   API       http://localhost:5080/api/health
+#   Dashboard http://localhost:8082   (watch orchestrations live)
+#
+# This is a self-contained alternative to running the pieces on the host with run-local.sh.
+#
+# The apps default to the local `emulator` service below. To point the containers at another scheduler,
+# set DURABLE_TASK_SCHEDULER_CONNECTION_STRING in your shell or a .env file (see .env.example). Note that
+# for a *provisioned* scheduler with DefaultAzure auth, prefer the host-based ./run-remote.sh — the
+# container has no `az login` credential. See docs/CONNECTING-TO-AZURE.md.
+name: prior-auth-approval
+
+services:
+  emulator:
+    image: mcr.microsoft.com/dts/dts-emulator:latest
+    container_name: pa-emulator
+    ports:
+      - "8080:8080"
+      - "8082:8082"
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    environment:
+      DURABLE_TASK_SCHEDULER_CONNECTION_STRING: "${DURABLE_TASK_SCHEDULER_CONNECTION_STRING:-Endpoint=http://emulator:8080;TaskHub=default;Authentication=None}"
+    depends_on:
+      - emulator
+    restart: on-failure
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    environment:
+      DURABLE_TASK_SCHEDULER_CONNECTION_STRING: "${DURABLE_TASK_SCHEDULER_CONNECTION_STRING:-Endpoint=http://emulator:8080;TaskHub=default;Authentication=None}"
+    ports:
+      - "5080:8080"
+    depends_on:
+      - emulator
+    restart: on-failure
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        VITE_API_BASE_URL: "http://localhost:5080"
+    ports:
+      - "5173:80"
+    depends_on:
+      - api

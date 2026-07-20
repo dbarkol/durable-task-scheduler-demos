@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PriorAuth.Api/PriorAuth.Api.csproj" />
+    <Project Path="src/PriorAuth.Shared/PriorAuth.Shared.csproj" />
+    <Project Path="src/PriorAuth.Worker/PriorAuth.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PriorAuth.Tests/PriorAuth.Tests.csproj" />
+  </Folder>
+</Solution>

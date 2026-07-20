@@ -1,0 +1,23 @@
+# .NET
+bin/
+obj/
+*.user
+
+# Node / frontend
+node_modules/
+dist/
+.vite/
+*.local
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Visual Studio / test output
+.vs/
+[Tt]est[Rr]esults/
+
+# OS / editor
+.DS_Store
+Thumbs.db
