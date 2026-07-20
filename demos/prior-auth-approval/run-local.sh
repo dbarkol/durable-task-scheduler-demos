@@ -8,6 +8,13 @@ CONNECTION_STRING="Endpoint=http://localhost:8080;TaskHub=default;Authentication
 API_PORT=5080
 FRONTEND_PORT=5173
 
+# Identifies this demo's own worker/API/frontend processes regardless of which checkout they were
+# started from. A stale worker/API/frontend left running from another clone connects to the same
+# emulator task hub and binds the same ports, which causes confusing, non-deterministic behavior
+# (e.g. two workers competing for the same orchestrations) — so we detect and stop those too, not
+# just processes under this directory.
+DEMO_PROC_RE='PriorAuth\.(Worker|Api)|'"$(basename "$ROOT")"'/frontend/'
+
 log() {
   echo "[run-local] $*"
 }
@@ -16,7 +23,7 @@ is_demo_process() {
   local pid="$1"
   local cmd
   cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-  [[ "$cmd" == *"$ROOT/dotnet/src/"* || "$cmd" == *"$ROOT/frontend"* ]]
+  [[ -n "$cmd" ]] && printf '%s\n' "$cmd" | grep -Eq "$DEMO_PROC_RE"
 }
 
 free_port_or_fail() {
@@ -54,12 +61,21 @@ free_port_or_fail() {
 }
 
 cleanup_stale_demo_processes() {
-  local stale_pids
-  stale_pids="$(ps -axo pid=,command= | awk -v root="$ROOT" '$0 ~ root"/dotnet/src/" || $0 ~ root"/frontend" { print $1 }')"
-  if [[ -n "$stale_pids" ]]; then
-    log "Stopping stale demo processes: $stale_pids"
-    kill $stale_pids 2>/dev/null || true
-  fi
+  local snapshot matches pid rest
+  snapshot="$(ps -axo pid=,command=)"
+  # Snapshot is captured before grep runs, so the matcher never matches itself.
+  matches="$(printf '%s\n' "$snapshot" | grep -E "$DEMO_PROC_RE" || true)"
+  [[ -z "$matches" ]] && return 0
+
+  while read -r pid rest; do
+    [[ -z "$pid" || "$pid" == "$$" ]] && continue
+    if [[ "$rest" == *"$ROOT"* ]]; then
+      log "Stopping stale demo process PID $pid"
+    else
+      log "Stopping demo process from another checkout (PID $pid): $rest"
+    fi
+    kill "$pid" 2>/dev/null || true
+  done <<< "$matches"
 }
 
 # 1. DTS emulator (start or reuse the 'dtsemulator' container).
